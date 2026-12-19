@@ -1,17 +1,399 @@
-const $=id=>document.getElementById(id);let sourceFile=null,clipBlobs=[],ffmpeg=null;
-const setLog=(s,p)=>{$('progressText').textContent=s;$('log').textContent=s;if(p!==undefined){$('progressBar').style.width=p+'%';$('percent').textContent=Math.round(p)+'%'}};
-function setFile(file){if(!file||!file.type.startsWith('video/')){alert('Please choose a supported video file.');return}sourceFile=file;$('selectedFile').classList.remove('hidden');$('fileName').textContent=file.name;$('fileInfo').textContent=(file.size/1024/1024).toFixed(1)+' MB · Ready to analyze';$('analyzeBtn').disabled=false;$('results').classList.add('hidden')}
-$('chooseBtn').onclick=()=>$('fileInput').click();$('fileInput').onchange=e=>setFile(e.target.files[0]);$('removeBtn').onclick=()=>{sourceFile=null;$('selectedFile').classList.add('hidden');$('analyzeBtn').disabled=true;$('fileInput').value=''};
-const dz=$('dropzone');dz.ondragover=e=>{e.preventDefault();dz.classList.add('drag')};dz.ondragleave=()=>dz.classList.remove('drag');dz.ondrop=e=>{e.preventDefault();dz.classList.remove('drag');setFile(e.dataTransfer.files[0])};
-$('pasteBtn').onclick=async()=>{try{const t=await navigator.clipboard.readText();if(!t.trim())throw Error('Clipboard is empty');$('urlInput').value=t.trim();$('pasteHint').textContent='Pasted from clipboard. Press Load link to check the video URL.'}catch(e){$('pasteHint').textContent='Clipboard access was blocked. Click the link field and press Ctrl+V (or Cmd+V).'}};
-$('urlInput').addEventListener('paste',()=>setTimeout(()=>{$('pasteHint').textContent='Link pasted. Press Load link to validate it.'},50));
-$('loadUrlBtn').onclick=async()=>{const u=$('urlInput').value.trim();if(!u)return alert('Paste a direct video URL first.');try{new URL(u)}catch{return alert('That does not look like a valid URL.')} $('pasteHint').textContent='Checking direct video link…';try{const r=await fetch(u,{method:'HEAD',mode:'cors'});const type=r.headers.get('content-type')||'';if(!r.ok||(!type.startsWith('video/')&&!type.includes('octet-stream')))throw Error('The link did not return a direct video file.');const b=await fetch(u,{mode:'cors'});const blob=await b.blob();setFile(new File([blob],'pasted-video.'+(type.includes('webm')?'webm':type.includes('quicktime')?'mov':'mp4'),{type:blob.type||'video/mp4'}));$('pasteHint').textContent='Video link loaded successfully.'}catch(e){$('pasteHint').textContent='Could not load this link. Use a direct downloadable video URL that allows browser CORS access. YouTube/Twitch page links are not supported.'}};
-function audioPeaks(buffer,duration){const data=buffer.getChannelData(0),sr=buffer.sampleRate,step=Math.floor(sr*2),out=[];for(let i=0;i<data.length;i+=step){let sum=0,n=Math.min(step,data.length-i);for(let j=0;j<n;j+=4)sum+=data[i+j]*data[i+j];out.push(Math.sqrt(sum/Math.max(1,Math.ceil(n/4))))}return out}
-async function scenePeaks(file,duration){const url=URL.createObjectURL(file),v=document.createElement('video');v.src=url;v.muted=true;v.preload='auto';await new Promise((res,rej)=>{v.onloadedmetadata=res;v.onerror=rej});const c=document.createElement('canvas'),ctx=c.getContext('2d',{willReadFrequently:true});c.width=96;c.height=54;let prev=null,out=[];for(let t=0;t<duration;t+=2){v.currentTime=Math.min(t,Math.max(0,duration-.1));await new Promise(res=>{v.onseeked=res});ctx.drawImage(v,0,0,c.width,c.height);const d=ctx.getImageData(0,0,c.width,c.height).data;let diff=0;if(prev){for(let i=0;i<d.length;i+=16)diff+=Math.abs(d[i]-prev[i])+Math.abs(d[i+1]-prev[i+1])+Math.abs(d[i+2]-prev[i+2]);diff/=((d.length/16)*3*255)}out.push(diff);prev=d}URL.revokeObjectURL(url);return out}
-function normalize(a){const max=Math.max(...a,0.00001),min=Math.min(...a);return a.map(x=>(x-min)/(max-min||1))}
-function chooseMoments(audio,scene,duration,count,len,sensitivity){const n=Math.max(audio.length,scene.length),a=normalize(Array.from({length:n},(_,i)=>audio[i]||0)),s=normalize(Array.from({length:n},(_,i)=>scene[i]||0)),weights=sensitivity==='high'?[.55,.45]:sensitivity==='strict'?[.8,.2]:[.68,.32],scores=a.map((x,i)=>x*weights[0]+s[i]*weights[1]);const candidates=[];for(let i=0;i<scores.length;i++){const center=i*2+1, start=Math.max(0,Math.min(duration-len,center-len/2));if(duration<len)continue;const lo=Math.max(0,Math.floor(start/2)),hi=Math.min(scores.length,Math.ceil((start+len)/2));let score=0;for(let j=lo;j<hi;j++)score+=scores[j];score/=Math.max(1,hi-lo);candidates.push({start,duration:len,score})}candidates.sort((x,y)=>y.score-x.score);const picked=[];for(const c of candidates){if(picked.every(p=>Math.abs(p.start-c.start)>len*.72))picked.push(c);if(picked.length>=count)break}return picked.sort((x,y)=>x.start-y.start)}
-async function engine(){if(ffmpeg)return ffmpeg;const {FFmpeg}=await import('https://esm.sh/@ffmpeg/ffmpeg@0.12.10');const {toBlobURL}=await import('https://esm.sh/@ffmpeg/util@0.12.2');ffmpeg=new FFmpeg();ffmpeg.on('progress',({progress})=>setLog('Encoding clips…',70+Math.max(0,Math.min(1,progress))*28));await ffmpeg.load({coreURL:await toBlobURL('https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/umd/ffmpeg-core.js','text/javascript'),wasmURL:await toBlobURL('https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/umd/ffmpeg-core.wasm','application/wasm')});return ffmpeg}
-$('analyzeBtn').onclick=async()=>{if(!sourceFile)return;const btn=$('analyzeBtn');btn.disabled=true;$('progressPanel').classList.remove('hidden');$('results').classList.add('hidden');clipBlobs=[];try{setLog('Reading video metadata…',4);const video=document.createElement('video');video.src=URL.createObjectURL(sourceFile);await new Promise((res,rej)=>{video.onloadedmetadata=res;video.onerror=rej});const duration=video.duration;if(!Number.isFinite(duration)||duration<8)throw Error('Video is too short or its duration could not be read.');setLog('Analyzing audio energy…',12);let audio=[];try{const ab=await sourceFile.arrayBuffer(),ac=new AudioContext(),decoded=await ac.decodeAudioData(ab);audio=audioPeaks(decoded,duration);await ac.close()}catch{setLog('Audio decoding unavailable; using visual activity analysis…',25)}setLog('Scanning visual scene changes…',32);const scene=await scenePeaks(sourceFile,duration);setLog('Ranking candidate moments…',52);const len=Math.min(Number($('clipLength').value),Math.floor(duration)),moments=chooseMoments(audio,scene,duration,Number($('clipCount').value),len,$('sensitivity').value);if(!moments.length)throw Error('No suitable moments found. Try a shorter clip length.');setLog('Loading the clip export engine…',60);const f=await engine();await f.writeFile('source.mp4',new Uint8Array(await sourceFile.arrayBuffer()));for(let i=0;i<moments.length;i++){const m=moments[i],name='moment-'+(i+1)+'.mp4';setLog('Cutting clip '+(i+1)+' of '+moments.length+'…',62+(i/moments.length)*8);await f.exec(['-ss',m.start.toFixed(2),'-i','source.mp4','-t',m.duration.toString(),'-c:v','libx264','-preset','ultrafast','-crf','24','-c:a','aac','-movflags','+faststart',name]);const data=await f.readFile(name);clipBlobs.push({blob:new Blob([data.buffer],{type:'video/mp4'}),start:m.start,score:m.score,name});await f.deleteFile(name)}await f.deleteFile('source.mp4');renderClips();setLog('Finished. Your clips are ready.',100);$('progressTitle').textContent='Analysis complete';$('results').classList.remove('hidden');$('resultSummary').textContent=clipBlobs.length+' clips generated · '+sourceFile.name}catch(e){console.error(e);setLog('Could not finish: '+(e.message||e),0);alert('MomentCut could not process this video: '+(e.message||e))}finally{btn.disabled=false}};
-function renderClips(){const grid=$('clipGrid');grid.innerHTML='';clipBlobs.forEach((c,i)=>{const url=URL.createObjectURL(c.blob),card=document.createElement('article');card.className='clip-card';const v=document.createElement('video');v.src=url;v.controls=true;v.preload='metadata';const info=document.createElement('div');info.className='clip-info';const title=document.createElement('strong');title.textContent='Highlight '+String(i+1).padStart(2,'0');const p=document.createElement('p');p.textContent='Starts at '+formatTime(c.start)+' · '+Math.round(c.score*100)+' activity score';const actions=document.createElement('div');actions.className='clip-actions';const preview=document.createElement('a');preview.href=url;preview.target='_blank';preview.textContent='Open';const dl=document.createElement('a');dl.href=url;dl.download='momentcut-'+(i+1)+'.mp4';dl.textContent='Download MP4';actions.append(preview,dl);info.append(title,p,actions);card.append(v,info);grid.append(card)})}
-function formatTime(s){return Math.floor(s/60).toString().padStart(2,'0')+':'+Math.floor(s%60).toString().padStart(2,'0')}
-$('downloadAll').onclick=async()=>{if(!clipBlobs.length)return;const {default:JSZip}=await import('https://esm.sh/jszip@3.10.1');const zip=new JSZip();clipBlobs.forEach((c,i)=>zip.file('momentcut-'+(i+1)+'.mp4',c.blob));const blob=await zip.generateAsync({type:'blob'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='momentcut-clips.zip';a.click()};
+const $ = (id) => document.getElementById(id);
+let sourceFile = null, clips = [], ffmpeg = null, busy = false, cancelRequested = false, objectUrls = [];
+
+const log = (message, percent) => {
+  $('progressText').textContent = message;
+  $('log').textContent = message;
+  if (percent !== undefined) {
+    $('progressBar').style.width = Math.max(0, Math.min(100, percent)) + '%';
+    $('percent').textContent = Math.round(percent) + '%';
+  }
+};
+const show = (id, visible) => $(id).classList.toggle('hidden', !visible);
+const formatTime = (seconds) => {
+  const s = Math.max(0, Math.floor(seconds));
+  return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
+};
+function releaseUrls() {
+  objectUrls.forEach(URL.revokeObjectURL);
+  objectUrls = [];
+}
+function clearResults() {
+  releaseUrls();
+  clips = [];
+  $('clipGrid').replaceChildren();
+  show('results', false);
+}
+function setFile(file) {
+  if (!file || !file.type.startsWith('video/')) {
+    alert('Choose a supported video file (MP4, MOV, WEBM or M4V).');
+    return;
+  }
+  if (busy) return;
+  sourceFile = file;
+  clearResults();
+  show('selectedFile', true);
+  $('fileName').textContent = file.name;
+  $('fileInfo').textContent = (file.size / 1024 / 1024).toFixed(1) + ' MB · Ready to analyze';
+  $('analyzeBtn').disabled = false;
+  $('pasteHint').textContent = 'Video ready. Choose your clip settings and start highlight extraction.';
+}
+$('chooseBtn').onclick = () => $('fileInput').click();
+$('fileInput').onchange = (event) => setFile(event.target.files?.[0]);
+$('removeBtn').onclick = () => {
+  if (busy) return;
+  sourceFile = null;
+  $('fileInput').value = '';
+  show('selectedFile', false);
+  $('analyzeBtn').disabled = true;
+  clearResults();
+};
+const dropzone = $('dropzone');
+dropzone.ondragover = (event) => { event.preventDefault(); dropzone.classList.add('drag'); };
+dropzone.ondragleave = () => dropzone.classList.remove('drag');
+dropzone.ondrop = (event) => {
+  event.preventDefault();
+  dropzone.classList.remove('drag');
+  setFile(event.dataTransfer.files?.[0]);
+};
+$('pasteBtn').onclick = async () => {
+  try {
+    const value = await navigator.clipboard.readText();
+    if (!value.trim()) throw new Error('Clipboard is empty.');
+    $('urlInput').value = value.trim();
+    $('pasteHint').textContent = 'URL pasted. Select “Load link” to validate and load the video.';
+  } catch {
+    $('pasteHint').textContent = 'Clipboard permission was blocked. Click the URL field and press Ctrl+V (or Cmd+V).';
+    $('urlInput').focus();
+  }
+};
+$('urlInput').addEventListener('paste', () => {
+  setTimeout(() => { $('pasteHint').textContent = 'URL pasted. Select “Load link” to validate and load the video.'; }, 0);
+});
+$('loadUrlBtn').onclick = async () => {
+  const value = $('urlInput').value.trim();
+  if (!value) return alert('Paste a direct video file URL first.');
+  let url;
+  try { url = new URL(value); } catch { return alert('Enter a valid URL.'); }
+  if (!['http:', 'https:'].includes(url.protocol)) return alert('Only HTTP and HTTPS video URLs are supported.');
+  $('loadUrlBtn').disabled = true;
+  $('pasteHint').textContent = 'Checking the video URL…';
+  try {
+    const response = await fetch(url.href, { method: 'GET', mode: 'cors' });
+    if (!response.ok) throw new Error('The server returned HTTP ' + response.status + '.');
+    const type = (response.headers.get('content-type') || '').split(';')[0].trim();
+    if (!type.startsWith('video/') && type !== 'application/octet-stream') {
+      throw new Error('This URL does not appear to point directly to a video file.');
+    }
+    const blob = await response.blob();
+    if (!blob.size) throw new Error('The video file is empty.');
+    const extension = type.includes('webm') ? 'webm' : type.includes('quicktime') ? 'mov' : type.includes('x-matroska') ? 'mkv' : 'mp4';
+    setFile(new File([blob], 'pasted-video.' + extension, { type: type.startsWith('video/') ? type : 'video/mp4' }));
+    $('pasteHint').textContent = 'Video loaded successfully. You can now start highlight extraction.';
+  } catch (error) {
+    $('pasteHint').textContent = error.message + ' The host must allow browser CORS access. YouTube and Twitch page URLs are not direct video files.';
+  } finally {
+    $('loadUrlBtn').disabled = false;
+  }
+};
+
+function loadVideoMetadata(file) {
+  return new Promise((resolve, reject) => {
+    const video = document.createElement('video');
+    const url = URL.createObjectURL(file);
+    video.preload = 'metadata';
+    video.onloadedmetadata = () => {
+      const result = { duration: video.duration, width: video.videoWidth, height: video.videoHeight };
+      URL.revokeObjectURL(url);
+      video.removeAttribute('src');
+      video.load();
+      resolve(result);
+    };
+    video.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error('The browser could not read this video. Try MP4 (H.264/AAC).'));
+    };
+    video.src = url;
+  });
+}
+function audioActivity(buffer) {
+  const channel = buffer.getChannelData(0);
+  const sampleRate = buffer.sampleRate;
+  const windowSize = Math.max(1, Math.floor(sampleRate * 2));
+  const values = [];
+  for (let start = 0; start < channel.length; start += windowSize) {
+    let sum = 0, samples = 0;
+    const end = Math.min(channel.length, start + windowSize);
+    for (let i = start; i < end; i += 8) {
+      sum += channel[i] * channel[i];
+      samples++;
+    }
+    values.push(Math.sqrt(sum / Math.max(1, samples)));
+  }
+  return values;
+}
+function waitForSeek(video, time) {
+  return new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      cleanup();
+      reject(new Error('The browser timed out while scanning a video frame.'));
+    }, 12000);
+    const cleanup = () => {
+      clearTimeout(timeout);
+      video.removeEventListener('seeked', onSeeked);
+      video.removeEventListener('error', onError);
+    };
+    const onSeeked = () => { cleanup(); resolve(); };
+    const onError = () => { cleanup(); reject(new Error('A video frame could not be decoded.')); };
+    video.addEventListener('seeked', onSeeked, { once: true });
+    video.addEventListener('error', onError, { once: true });
+    video.currentTime = time;
+  });
+}
+async function visualActivity(file, duration) {
+  const url = URL.createObjectURL(file);
+  const video = document.createElement('video');
+  video.muted = true;
+  video.preload = 'auto';
+  video.src = url;
+  try {
+    await new Promise((resolve, reject) => {
+      video.onloadedmetadata = resolve;
+      video.onerror = () => reject(new Error('Unable to read video metadata for visual analysis.'));
+    });
+    const canvas = document.createElement('canvas');
+    canvas.width = 96;
+    canvas.height = 54;
+    const context = canvas.getContext('2d', { willReadFrequently: true });
+    if (!context) throw new Error('Canvas analysis is not available in this browser.');
+    const previous = null;
+    let prior = previous;
+    const output = [];
+    const total = Math.ceil(duration / 2);
+    for (let index = 0; index < total; index++) {
+      if (cancelRequested) throw new Error('Processing cancelled.');
+      const time = Math.min(index * 2 + 0.1, Math.max(0, duration - 0.1));
+      if (Math.abs(video.currentTime - time) > 0.02) await waitForSeek(video, time);
+      context.drawImage(video, 0, 0, canvas.width, canvas.height);
+      const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
+      let difference = 0, count = 0;
+      if (prior) {
+        for (let p = 0; p < pixels.length; p += 24) {
+          difference += Math.abs(pixels[p] - prior[p]) +
+            Math.abs(pixels[p + 1] - prior[p + 1]) +
+            Math.abs(pixels[p + 2] - prior[p + 2]);
+          count += 3;
+        }
+      }
+      output.push(count ? difference / (count * 255) : 0);
+      prior = pixels;
+      if (index % 5 === 0) {
+        log('Scanning visual activity · ' + Math.min(index + 1, total) + '/' + total, 25 + ((index + 1) / total) * 22);
+        await new Promise(requestAnimationFrame);
+      }
+    }
+    return output;
+  } finally {
+    video.pause();
+    video.removeAttribute('src');
+    video.load();
+    URL.revokeObjectURL(url);
+  }
+}
+function normalize(values, length) {
+  const list = Array.from({ length }, (_, index) => Number(values[index] || 0));
+  const min = Math.min(...list), max = Math.max(...list);
+  if (max - min < 1e-8) return list.map(() => 0);
+  return list.map(value => (value - min) / (max - min));
+}
+function rankMoments(audio, visual, duration, requestedCount, clipLength, sensitivity) {
+  const segmentCount = Math.max(audio.length, visual.length, Math.ceil(duration / 2));
+  const a = normalize(audio, segmentCount);
+  const v = normalize(visual, segmentCount);
+  const weights = sensitivity === 'high' ? [0.5, 0.5] : sensitivity === 'strict' ? [0.82, 0.18] : [0.65, 0.35];
+  const activity = a.map((value, index) => value * weights[0] + v[index] * weights[1]);
+  const window = Math.max(1, Math.ceil(clipLength / 2));
+  const candidates = [];
+  for (let startIndex = 0; startIndex < activity.length; startIndex++) {
+    const start = startIndex * 2;
+    if (start + clipLength > duration + 0.05) break;
+    let score = 0, count = 0;
+    for (let i = startIndex; i < Math.min(activity.length, startIndex + window); i++) {
+      score += activity[i];
+      count++;
+    }
+    candidates.push({ start, duration: clipLength, score: score / Math.max(1, count) });
+  }
+  candidates.sort((left, right) => right.score - left.score);
+  const chosen = [];
+  for (const candidate of candidates) {
+    const separated = chosen.every(item => {
+      const overlap = Math.max(0, Math.min(item.start + clipLength, candidate.start + clipLength) - Math.max(item.start, candidate.start));
+      return overlap / clipLength < 0.25;
+    });
+    if (separated) chosen.push(candidate);
+    if (chosen.length >= requestedCount) break;
+  }
+  return chosen.sort((left, right) => left.start - right.start);
+}
+async function getFFmpeg() {
+  if (ffmpeg) return ffmpeg;
+  log('Loading the local MP4 export engine…', 52);
+  const [{ FFmpeg }, { toBlobURL }] = await Promise.all([
+    import('https://esm.sh/@ffmpeg/ffmpeg@0.12.10'),
+    import('https://esm.sh/@ffmpeg/util@0.12.2')
+  ]);
+  ffmpeg = new FFmpeg();
+  ffmpeg.on('progress', ({ progress }) => {
+    if (busy) log('Encoding video clips…', 60 + Math.max(0, Math.min(1, progress)) * 38);
+  });
+  const base = 'https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/umd';
+  await ffmpeg.load({
+    coreURL: await toBlobURL(base + '/ffmpeg-core.js', 'text/javascript'),
+    wasmURL: await toBlobURL(base + '/ffmpeg-core.wasm', 'application/wasm')
+  });
+  return ffmpeg;
+}
+function renderClips() {
+  releaseUrls();
+  $('clipGrid').replaceChildren();
+  clips.forEach((clip, index) => {
+    const url = URL.createObjectURL(clip.blob);
+    objectUrls.push(url);
+    const card = document.createElement('article');
+    card.className = 'clip-card';
+    const video = document.createElement('video');
+    video.src = url;
+    video.controls = true;
+    video.preload = 'metadata';
+    const info = document.createElement('div');
+    info.className = 'clip-info';
+    const title = document.createElement('strong');
+    title.textContent = 'Highlight ' + String(index + 1).padStart(2, '0');
+    const details = document.createElement('p');
+    details.textContent = formatTime(clip.start) + ' start · ' + Math.round(clip.score * 100) + '% activity score';
+    const actions = document.createElement('div');
+    actions.className = 'clip-actions';
+    const preview = document.createElement('a');
+    preview.href = url;
+    preview.target = '_blank';
+    preview.rel = 'noreferrer';
+    preview.textContent = 'Open';
+    const download = document.createElement('a');
+    download.href = url;
+    download.download = 'momentcut-highlight-' + String(index + 1).padStart(2, '0') + '.mp4';
+    download.textContent = 'Download MP4';
+    actions.append(preview, download);
+    info.append(title, details, actions);
+    card.append(video, info);
+    $('clipGrid').append(card);
+  });
+}
+async function processVideo() {
+  if (!sourceFile || busy) return;
+  busy = true;
+  cancelRequested = false;
+  $('analyzeBtn').disabled = true;
+  $('analyzeBtn').querySelector('span').textContent = 'Processing…';
+  show('progressPanel', true);
+  show('results', false);
+  clearResults();
+  try {
+    log('Reading video metadata…', 3);
+    const metadata = await loadVideoMetadata(sourceFile);
+    if (!Number.isFinite(metadata.duration) || metadata.duration < 8) {
+      throw new Error('Video must be at least 8 seconds long.');
+    }
+    $('progressTitle').textContent = 'Analyzing your video';
+    $('progressText').textContent = 'Preparing audio and visual analysis…';
+    let audio = [];
+    try {
+      log('Measuring audio energy…', 10);
+      const context = new AudioContext();
+      try {
+        const buffer = await sourceFile.arrayBuffer();
+        const decoded = await context.decodeAudioData(buffer);
+        audio = audioActivity(decoded);
+      } finally {
+        await context.close();
+      }
+    } catch (error) {
+      console.warn('Audio analysis unavailable; continuing with visual activity.', error);
+      log('Audio analysis unavailable. Continuing with visual activity…', 22);
+    }
+    if (cancelRequested) throw new Error('Processing cancelled.');
+    const visual = await visualActivity(sourceFile, metadata.duration);
+    if (cancelRequested) throw new Error('Processing cancelled.');
+    log('Ranking the strongest candidate moments…', 49);
+    const clipLength = Math.min(Number($('clipLength').value), Math.floor(metadata.duration));
+    const moments = rankMoments(audio, visual, metadata.duration, Number($('clipCount').value), clipLength, $('sensitivity').value);
+    if (!moments.length) throw new Error('No suitable clips found. Try a shorter clip length.');
+    const engine = await getFFmpeg();
+    if (cancelRequested) throw new Error('Processing cancelled.');
+    const extension = (sourceFile.name.split('.').pop() || 'mp4').toLowerCase().replace(/[^a-z0-9]/g, '');
+    const inputName = 'momentcut-source.' + extension;
+    await engine.writeFile(inputName, new Uint8Array(await sourceFile.arrayBuffer()));
+    clips = [];
+    for (let index = 0; index < moments.length; index++) {
+      if (cancelRequested) throw new Error('Processing cancelled.');
+      const moment = moments[index];
+      const outputName = 'momentcut-' + (index + 1) + '.mp4';
+      log('Cutting highlight ' + (index + 1) + ' of ' + moments.length + '…', 60 + (index / moments.length) * 35);
+      const result = await engine.exec([
+        '-ss', moment.start.toFixed(2), '-i', inputName, '-t', String(moment.duration),
+        '-map', '0:v:0', '-map', '0:a:0?', '-c:v', 'libx264', '-preset', 'ultrafast',
+        '-crf', '24', '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', outputName
+      ]);
+      if (result !== 0) throw new Error('The video encoder failed while creating highlight ' + (index + 1) + '.');
+      const output = await engine.readFile(outputName);
+      clips.push({ blob: new Blob([output], { type: 'video/mp4' }), start: moment.start, score: moment.score });
+      await engine.deleteFile(outputName);
+    }
+    await engine.deleteFile(inputName);
+    renderClips();
+    $('resultSummary').textContent = clips.length + ' separate clips · ' + sourceFile.name + ' · ' + metadata.width + '×' + metadata.height;
+    $('progressTitle').textContent = 'Highlights are ready';
+    log('Finished. Preview or download each MP4, or download them all as a ZIP.', 100);
+    show('results', true);
+  } catch (error) {
+    console.error(error);
+    const message = error.message || String(error);
+    log(message, 0);
+    if (message !== 'Processing cancelled.') alert('MomentCut: ' + message);
+  } finally {
+    busy = false;
+    $('analyzeBtn').disabled = !sourceFile;
+    $('analyzeBtn').querySelector('span').textContent = 'Find highlights & cut clips';
+    show('cancelBtn', false);
+  }
+}
+$('analyzeBtn').onclick = processVideo;
+$('cancelBtn').onclick = () => {
+  if (!busy) return;
+  cancelRequested = true;
+  $('cancelBtn').disabled = true;
+  $('cancelBtn').textContent = 'Stopping…';
+  log('Stopping after the current processing step…');
+};
+$('downloadAll').onclick = async () => {
+  if (!clips.length) return;
+  $('downloadAll').disabled = true;
+  $('downloadAll').textContent = 'Preparing ZIP…';
+  try {
+    const { default: JSZip } = await import('https://esm.sh/jszip@3.10.1');
+    const zip = new JSZip();
+    clips.forEach((clip, index) => zip.file('momentcut-highlight-' + String(index + 1).padStart(2, '0') + '.mp4', clip.blob));
+    const blob = await zip.generateAsync({ type: 'blob' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = 'momentcut-highlights.zip';
+    anchor.click();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+  } catch (error) {
+    alert('Could not create the ZIP: ' + (error.message || error));
+  } finally {
+    $('downloadAll').disabled = false;
+    $('downloadAll').textContent = 'Download all (.zip)';
+  }
+};
