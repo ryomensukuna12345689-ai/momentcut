@@ -45,7 +45,7 @@ $('removeBtn').onclick = () => {
   sourceFile = null;
   $('fileInput').value = '';
   show('selectedFile', false);
-  $('analyzeBtn').disabled = true;
+  $('analyzeBtn').disabled = false;
   clearResults();
 };
 const dropzone = $('dropzone');
@@ -369,12 +369,19 @@ async function processVideo() {
   } finally {
     if (ffmpeg && inputName) { try { await ffmpeg.deleteFile(inputName); } catch {} }
     busy = false;
-    $('analyzeBtn').disabled = !sourceFile;
+    $('analyzeBtn').disabled = false;
     $('analyzeBtn').querySelector('span').textContent = 'Find highlights & cut clips';
     show('cancelBtn', false);
   }
 }
-$('analyzeBtn').onclick = processVideo;
+$('analyzeBtn').onclick = () => {
+  if (busy) return;
+  if (!sourceFile) {
+    $('fileInput').click();
+    return;
+  }
+  processVideo();
+};
 $('cancelBtn').onclick = () => {
   if (!busy) return;
   cancelRequested = true;
