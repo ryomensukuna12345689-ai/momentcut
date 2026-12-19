@@ -34,7 +34,7 @@ function setFile(file) {
   clearResults();
   show('selectedFile', true);
   $('fileName').textContent = file.name;
-  $('fileInfo').textContent = (file.size / 1024 / 1024).toFixed(1) + ' MB · Ready to analyze';
+  $('fileInfo').textContent = (file.size / 1024 / 1024).toFixed(1) + ' MB Â· Ready to analyze';
   $('analyzeBtn').disabled = false;
   $('pasteHint').textContent = 'Video ready. Choose your clip settings and start highlight extraction.';
 }
@@ -61,14 +61,14 @@ $('pasteBtn').onclick = async () => {
     const value = await navigator.clipboard.readText();
     if (!value.trim()) throw new Error('Clipboard is empty.');
     $('urlInput').value = value.trim();
-    $('pasteHint').textContent = 'URL pasted. Select “Load link” to validate and load the video.';
+    $('pasteHint').textContent = 'URL pasted. Select âLoad linkâ to validate and load the video.';
   } catch {
     $('pasteHint').textContent = 'Clipboard permission was blocked. Click the URL field and press Ctrl+V (or Cmd+V).';
     $('urlInput').focus();
   }
 };
 $('urlInput').addEventListener('paste', () => {
-  setTimeout(() => { $('pasteHint').textContent = 'URL pasted. Select “Load link” to validate and load the video.'; }, 0);
+  setTimeout(() => { $('pasteHint').textContent = 'URL pasted. Select âLoad linkâ to validate and load the video.'; }, 0);
 });
 $('loadUrlBtn').onclick = async () => {
   const value = $('urlInput').value.trim();
@@ -77,7 +77,7 @@ $('loadUrlBtn').onclick = async () => {
   try { url = new URL(value); } catch { return alert('Enter a valid URL.'); }
   if (!['http:', 'https:'].includes(url.protocol)) return alert('Only HTTP and HTTPS video URLs are supported.');
   $('loadUrlBtn').disabled = true;
-  $('pasteHint').textContent = 'Checking the video URL…';
+  $('pasteHint').textContent = 'Checking the video URLâ¦';
   try {
     const response = await fetch(url.href, { method: 'GET', mode: 'cors' });
     if (!response.ok) throw new Error('The server returned HTTP ' + response.status + '.');
@@ -155,11 +155,11 @@ async function visualActivity(file, duration) {
   const video = document.createElement('video');
   video.muted = true;
   video.preload = 'auto';
-  video.src = url;
   try {
     await new Promise((resolve, reject) => {
       video.onloadedmetadata = resolve;
       video.onerror = () => reject(new Error('Unable to read video metadata for visual analysis.'));
+      video.src = url;
     });
     const canvas = document.createElement('canvas');
     canvas.width = 96;
@@ -188,7 +188,7 @@ async function visualActivity(file, duration) {
       output.push(count ? difference / (count * 255) : 0);
       prior = pixels;
       if (index % 5 === 0) {
-        log('Scanning visual activity · ' + Math.min(index + 1, total) + '/' + total, 25 + ((index + 1) / total) * 22);
+        log('Scanning visual activity Â· ' + Math.min(index + 1, total) + '/' + total, 25 + ((index + 1) / total) * 22);
         await new Promise(requestAnimationFrame);
       }
     }
@@ -238,14 +238,14 @@ function rankMoments(audio, visual, duration, requestedCount, clipLength, sensit
 }
 async function getFFmpeg() {
   if (ffmpeg) return ffmpeg;
-  log('Loading the local MP4 export engine…', 52);
+  log('Loading the local MP4 export engineâ¦', 52);
   const [{ FFmpeg }, { toBlobURL }] = await Promise.all([
     import('https://esm.sh/@ffmpeg/ffmpeg@0.12.10'),
     import('https://esm.sh/@ffmpeg/util@0.12.2')
   ]);
   ffmpeg = new FFmpeg();
   ffmpeg.on('progress', ({ progress }) => {
-    if (busy) log('Encoding video clips…', 60 + Math.max(0, Math.min(1, progress)) * 38);
+    if (busy) log('Encoding video clipsâ¦', 60 + Math.max(0, Math.min(1, progress)) * 38);
   });
   const base = 'https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.12.10/dist/umd';
   await ffmpeg.load({
@@ -271,7 +271,7 @@ function renderClips() {
     const title = document.createElement('strong');
     title.textContent = 'Highlight ' + String(index + 1).padStart(2, '0');
     const details = document.createElement('p');
-    details.textContent = formatTime(clip.start) + ' start · ' + Math.round(clip.score * 100) + '% activity score';
+    details.textContent = formatTime(clip.start) + ' start Â· ' + Math.round(clip.score * 100) + '% activity score';
     const actions = document.createElement('div');
     actions.className = 'clip-actions';
     const preview = document.createElement('a');
@@ -293,22 +293,25 @@ async function processVideo() {
   if (!sourceFile || busy) return;
   busy = true;
   cancelRequested = false;
+  show('cancelBtn', true);
+  $('cancelBtn').disabled = false;
+  $('cancelBtn').textContent = 'Cancel processing';
   $('analyzeBtn').disabled = true;
-  $('analyzeBtn').querySelector('span').textContent = 'Processing…';
+  $('analyzeBtn').querySelector('span').textContent = 'Processingâ¦';
   show('progressPanel', true);
   show('results', false);
   clearResults();
   try {
-    log('Reading video metadata…', 3);
+    log('Reading video metadataâ¦', 3);
     const metadata = await loadVideoMetadata(sourceFile);
     if (!Number.isFinite(metadata.duration) || metadata.duration < 8) {
       throw new Error('Video must be at least 8 seconds long.');
     }
     $('progressTitle').textContent = 'Analyzing your video';
-    $('progressText').textContent = 'Preparing audio and visual analysis…';
+    $('progressText').textContent = 'Preparing audio and visual analysisâ¦';
     let audio = [];
     try {
-      log('Measuring audio energy…', 10);
+      log('Measuring audio energyâ¦', 10);
       const context = new AudioContext();
       try {
         const buffer = await sourceFile.arrayBuffer();
@@ -319,12 +322,12 @@ async function processVideo() {
       }
     } catch (error) {
       console.warn('Audio analysis unavailable; continuing with visual activity.', error);
-      log('Audio analysis unavailable. Continuing with visual activity…', 22);
+      log('Audio analysis unavailable. Continuing with visual activityâ¦', 22);
     }
     if (cancelRequested) throw new Error('Processing cancelled.');
     const visual = await visualActivity(sourceFile, metadata.duration);
     if (cancelRequested) throw new Error('Processing cancelled.');
-    log('Ranking the strongest candidate moments…', 49);
+    log('Ranking the strongest candidate momentsâ¦', 49);
     const clipLength = Math.min(Number($('clipLength').value), Math.floor(metadata.duration));
     const moments = rankMoments(audio, visual, metadata.duration, Number($('clipCount').value), clipLength, $('sensitivity').value);
     if (!moments.length) throw new Error('No suitable clips found. Try a shorter clip length.');
@@ -338,7 +341,7 @@ async function processVideo() {
       if (cancelRequested) throw new Error('Processing cancelled.');
       const moment = moments[index];
       const outputName = 'momentcut-' + (index + 1) + '.mp4';
-      log('Cutting highlight ' + (index + 1) + ' of ' + moments.length + '…', 60 + (index / moments.length) * 35);
+      log('Cutting highlight ' + (index + 1) + ' of ' + moments.length + 'â¦', 60 + (index / moments.length) * 35);
       const result = await engine.exec([
         '-ss', moment.start.toFixed(2), '-i', inputName, '-t', String(moment.duration),
         '-map', '0:v:0', '-map', '0:a:0?', '-c:v', 'libx264', '-preset', 'ultrafast',
@@ -351,7 +354,7 @@ async function processVideo() {
     }
     await engine.deleteFile(inputName);
     renderClips();
-    $('resultSummary').textContent = clips.length + ' separate clips · ' + sourceFile.name + ' · ' + metadata.width + '×' + metadata.height;
+    $('resultSummary').textContent = clips.length + ' separate clips Â· ' + sourceFile.name + ' Â· ' + metadata.width + 'Ã' + metadata.height;
     $('progressTitle').textContent = 'Highlights are ready';
     log('Finished. Preview or download each MP4, or download them all as a ZIP.', 100);
     show('results', true);
@@ -372,13 +375,13 @@ $('cancelBtn').onclick = () => {
   if (!busy) return;
   cancelRequested = true;
   $('cancelBtn').disabled = true;
-  $('cancelBtn').textContent = 'Stopping…';
-  log('Stopping after the current processing step…');
+  $('cancelBtn').textContent = 'Stoppingâ¦';
+  log('Stopping after the current processing stepâ¦');
 };
 $('downloadAll').onclick = async () => {
   if (!clips.length) return;
   $('downloadAll').disabled = true;
-  $('downloadAll').textContent = 'Preparing ZIP…';
+  $('downloadAll').textContent = 'Preparing ZIPâ¦';
   try {
     const { default: JSZip } = await import('https://esm.sh/jszip@3.10.1');
     const zip = new JSZip();
