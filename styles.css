@@ -29,3 +29,7 @@ footer{color:#a18f6c}
 .cancel-button{display:inline-flex;align-items:center;justify-content:center;margin-top:14px;padding:9px 14px;border:1px solid #8c5434;border-radius:8px;background:#3a2117;color:#f1d2b7;font:700 11px Manrope;cursor:pointer}
 button:disabled{opacity:.48;cursor:not-allowed}
 @media(max-width:680px){.shell{padding:0 15px}.paste-row{flex-wrap:wrap}.paste-row input{flex-basis:100%}.settings{grid-template-columns:1fr}.section-head{align-items:flex-start;flex-wrap:wrap}}
+
+/* Keep the active processing control visibly lemon-yellow; disabled means busy, not unavailable. */
+.analyze:disabled{opacity:1;filter:none;cursor:progress;background:linear-gradient(90deg,#fff76a,#e6d936);color:#21190c;box-shadow:0 0 0 1px #f5e84a55,0 8px 26px #f5e84a20}
+.analyze:disabled span:first-child{opacity:1}

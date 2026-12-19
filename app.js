@@ -325,22 +325,25 @@ async function processVideo() {
       log('Audio analysis unavailable. Continuing with visual activityâ¦', 22);
     }
     if (cancelRequested) throw new Error('Processing cancelled.');
+    $('analyzeBtn').querySelector('span').textContent = 'Finding highlights…';
     const visual = await visualActivity(sourceFile, metadata.duration);
     if (cancelRequested) throw new Error('Processing cancelled.');
     log('Ranking the strongest candidate momentsâ¦', 49);
     const clipLength = Math.min(Number($('clipLength').value), Math.floor(metadata.duration));
     const moments = rankMoments(audio, visual, metadata.duration, Number($('clipCount').value), clipLength, $('sensitivity').value);
     if (!moments.length) throw new Error('No suitable clips found. Try a shorter clip length.');
+    $('analyzeBtn').querySelector('span').textContent = 'Preparing clip cutter…';
     const engine = await getFFmpeg();
     if (cancelRequested) throw new Error('Processing cancelled.');
     const extension = (sourceFile.name.split('.').pop() || 'mp4').toLowerCase().replace(/[^a-z0-9]/g, '');
-    const inputName = 'momentcut-source.' + extension;
+    inputName = 'momentcut-source.' + extension;
     await engine.writeFile(inputName, new Uint8Array(await sourceFile.arrayBuffer()));
     clips = [];
     for (let index = 0; index < moments.length; index++) {
       if (cancelRequested) throw new Error('Processing cancelled.');
       const moment = moments[index];
       const outputName = 'momentcut-' + (index + 1) + '.mp4';
+      $('analyzeBtn').querySelector('span').textContent = 'Cutting clip ' + (index + 1) + ' of ' + moments.length + '…';
       log('Cutting highlight ' + (index + 1) + ' of ' + moments.length + 'â¦', 60 + (index / moments.length) * 35);
       const result = await engine.exec([
         '-ss', moment.start.toFixed(2), '-i', inputName, '-t', String(moment.duration),
@@ -364,6 +367,7 @@ async function processVideo() {
     log(message, 0);
     if (message !== 'Processing cancelled.') alert('MomentCut: ' + message);
   } finally {
+    if (ffmpeg && inputName) { try { await ffmpeg.deleteFile(inputName); } catch {} }
     busy = false;
     $('analyzeBtn').disabled = !sourceFile;
     $('analyzeBtn').querySelector('span').textContent = 'Find highlights & cut clips';
